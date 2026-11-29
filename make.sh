@@ -5,6 +5,7 @@
 set -e
 
 # limpiar las copias de debug
+sudo rm -rf /odoo/ar/odoo-16.0/dist-local-packages dist-packages extra-addons
 sudo rm -rf /odoo/ar/odoo-17.0/dist-local-packages dist-packages extra-addons
 sudo rm -rf /odoo/ar/odoo-18.0/dist-local-packages dist-packages extra-addons
 sudo rm -rf /odoo/ar/odoo-19.0/dist-local-packages dist-packages extra-addons
@@ -14,7 +15,7 @@ CD="$(pwd)/jeo"
 
 set -e
 
-versions=( 17.0 18.0 19.0 20.0 )
+versions=( 16.0 17.0 18.0 19.0 20.0 )
 
 for version in ${versions[@]}
 do

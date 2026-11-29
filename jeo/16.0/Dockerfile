@@ -3,11 +3,12 @@ LABEL maintainer="Odoo S.A. <info@odoo.com>"
 
 SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 
-# bullseye is EOL (LTS ended 2026-08-31): use the Debian archive so apt can
-# still fetch old package revisions; deb.debian.org no longer serves them (404).
-RUN printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' \
+# bullseye is in LTS until 2026-08-31: main stays on deb.debian.org, but its
+# security pool has already moved to the Debian archive (deb.debian.org and
+# security.debian.org now 404 on those .debs). Retries survive transient timeouts.
+RUN printf 'deb http://deb.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' \
         > /etc/apt/sources.list \
-    && printf 'Acquire::Check-Valid-Until "false";\n' \
+    && printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "3";\nAcquire::http::Timeout "30";\n' \
         > /etc/apt/apt.conf.d/99no-check-valid-until
 
 # Generate locale C.UTF-8 for postgres and general locale data
@@ -27,6 +28,7 @@ RUN apt-get update && \
         libssl-dev \
         node-less \
         npm \
+        procps \
         python3-magic \
         python3-num2words \
         python3-odf \
@@ -150,7 +152,27 @@ RUN curl -fsSL https://bootstrap.pypa.io/pip/3.9/get-pip.py -o get-pip.py \
     && rm get-pip.py
 
 RUN apt-get -qq update && apt-get install -yqq --no-install-recommends \
-    git python3-dev build-essential swig
+    git python3-dev build-essential swig pkg-config zlib1g-dev liblzma-dev
+
+# bullseye ships libxml2 2.9.10. libxml2 2.10.0+ bumps the ABI soname
+# (libxml2.so.2 -> libxml2.so.16), so the Debian package can't simply be
+# upgraded in place: compile libxml2 2.14.6 from source and replace the old
+# lxml/libxslt (which link the old ABI) with pip wheels that bundle their own
+# libxml2/libxslt, removing the vulnerable 2.9.10 from the image entirely.
+# dpkg --remove --force-depends avoids apt cascading the removal into odoo
+# (which depends on python3-lxml).
+RUN dpkg --remove --force-depends python3-lxml libxslt1.1 libxml2 \
+    && cd /tmp \
+    && curl -sSL -o libxml2.tar.xz https://download.gnome.org/sources/libxml2/2.14/libxml2-2.14.6.tar.xz \
+    && echo "7ce458a0affeb83f0b55f1f4f9e0e55735dbfc1a9de124ee86fb4a66b597203a  libxml2.tar.xz" | sha256sum -c - \
+    && tar xf libxml2.tar.xz \
+    && cd libxml2-2.14.6 \
+    && ./configure --prefix=/usr --libdir=/usr/lib/x86_64-linux-gnu --without-python --with-iconv=yes --with-zlib=yes --with-lzma=yes --with-http=no --with-ftp=no --with-readline=no --with-history=no \
+    && make -j"$(nproc)" \
+    && make install \
+    && ldconfig \
+    && pip3 install --no-cache-dir "lxml==6.1.3" "lxml_html_clean==0.4.7" \
+    && rm -rf /tmp/libxml2*
 
 COPY ./requirements /req
 RUN pip3 install --no-cache-dir --no-deps --use-pep517 -r /req/requirements.txt

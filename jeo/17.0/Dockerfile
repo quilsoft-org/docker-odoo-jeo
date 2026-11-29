@@ -63,10 +63,18 @@ RUN set -e; \
 # pero necesitamos pyOpenSSL >= 24.1.0 (firma digital AFIP / pyafipws). Subimos a las
 # mismas versiones que Odoo ya valida para 3.12: pyopenssl 24.1.0 + cryptography 42.0.8
 # (pyOpenSSL 24.1.0 requiere cryptography >= 41.0.5, no puede quedar en 3.4.8).
+#
+# Para Python 3.10 Odoo pinnea lxml==4.8.0, que trae libxml2 2.9.12 embebida.
+# Necesitamos libxml2 >= 2.10.0, así que subimos a lxml 5.2.1 (la que Odoo ya
+# valida para 3.12, trae libxml2 2.12.6 y tiene wheel cp310). Desde lxml 5.2
+# lxml.html.clean es un paquete aparte: quitamos el marker de lxml-html-clean
+# para que también se instale en 3.10.
 RUN sed -i \
     's/gevent==21.8.0/gevent==22.10.2/; s/greenlet==1.1.2/greenlet==2.0.2/; \
      s/pyopenssl==21.0.0/pyopenssl==24.1.0/; \
-     s/cryptography==3.4.8/cryptography==42.0.8/' \
+     s/cryptography==3.4.8/cryptography==42.0.8/; \
+     s/^lxml==4.8.0 ; python_version <= .3.10./lxml==5.2.1/; \
+     s/^lxml-html-clean; python_version >= .3.12./lxml-html-clean/' \
     ${ODOO_HOME}/odoo-src/requirements.txt
 
 # Instalar requerimientos de Odoo Core

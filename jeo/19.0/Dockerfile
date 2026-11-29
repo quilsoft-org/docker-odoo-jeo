@@ -107,7 +107,7 @@ RUN sed -i "s|http://archive.ubuntu.com|${APT_MIRROR}|g" /etc/apt/sources.list.d
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
-	git \
+        git \
         gnupg \
         fonts-dejavu-core \
         fonts-noto-cjk \
@@ -125,7 +125,8 @@ RUN sed -i "s|http://archive.ubuntu.com|${APT_MIRROR}|g" /etc/apt/sources.list.d
         "amd64") WKHTMLTOPDF_SHA=967390a759707337b46d1c02452e2bb6b2dc6d59 ;; \
         "arm64") WKHTMLTOPDF_SHA=90f6e69896d51ef77339d3f3a20f8582bdf496cc ;; \
     esac && \
-    curl -o wkhtmltox.deb -sSL \
+    curl -4 -o wkhtmltox.deb -sSL \
+	--retry 5 --retry-delay 5 --retry-all-errors \
         https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-3/wkhtmltox_0.12.6.1-3.jammy_${TARGETARCH}.deb && \
     echo ${WKHTMLTOPDF_SHA} wkhtmltox.deb | sha1sum -c - && \
     apt-get install -y --no-install-recommends ./wkhtmltox.deb && \
