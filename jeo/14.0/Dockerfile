@@ -6,6 +6,14 @@ SHELL ["/bin/bash", "-xo", "pipefail", "-c"]
 # Generate locale C.UTF-8 for postgres and general locale data
 ENV LANG=C.UTF-8
 
+# bullseye LTS ended 2026-08-31: main stays on deb.debian.org, but its
+# security pool moved to the Debian archive (deb.debian.org and
+# security.debian.org now 404 on those .debs). Retries survive transient timeouts.
+RUN printf 'deb http://deb.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' \
+        > /etc/apt/sources.list \
+    && printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "3";\nAcquire::http::Timeout "30";\n' \
+        > /etc/apt/apt.conf.d/99no-check-valid-until
+
 # Install some deps, lessc and less-plugin-clean-css, and wkhtmltopdf
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -38,7 +46,8 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/* wkhtmltox.deb
 
 # install latest postgresql-client
-RUN echo 'deb http://apt.postgresql.org/pub/repos/apt/ bullseye-pgdg main' > /etc/apt/sources.list.d/pgdg.list \
+# bullseye-pgdg moved from apt.postgresql.org to apt-archive.postgresql.org (404 on the old host)
+RUN echo 'deb https://apt-archive.postgresql.org/pub/repos/apt/ bullseye-pgdg main' > /etc/apt/sources.list.d/pgdg.list \
     && GNUPGHOME="$(mktemp -d)" \
     && export GNUPGHOME \
     && repokey='B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8' \
@@ -101,8 +110,8 @@ RUN \
     && chown -R odoo.odoo /opt/odoo \
     && chown -R odoo.odoo /var/odoo
 
-# instalar el ultimo pip
-RUN curl -fsSL https://bootstrap.pypa.io/get-pip.py -o get-pip.py \
+# instalar el ultimo pip compatible con python 3.9 (bullseye)
+RUN curl -fsSL https://bootstrap.pypa.io/pip/3.9/get-pip.py -o get-pip.py \
     && python3 get-pip.py \
     && rm get-pip.py
 
