@@ -152,7 +152,47 @@ RUN curl -fsSL https://bootstrap.pypa.io/pip/3.9/get-pip.py -o get-pip.py \
     && rm get-pip.py
 
 RUN apt-get -qq update && apt-get install -yqq --no-install-recommends \
-    git python3-dev build-essential swig pkg-config zlib1g-dev liblzma-dev
+    git python3-dev build-essential swig pkg-config zlib1g-dev liblzma-dev patch
+
+# Odoo 16.0 nightly .debs stopped at 16.0.20261019, so the .deb lacks later
+# fixes (e.g. CVE-2026-130029, odoo/odoo b5746bc "stabilize HTML normalization").
+# Keep the .deb for its dependencies, but replace its code with the 16.0 branch
+# from GitHub, using the same layout the .deb installs: odoo/odoo (odoo/ +
+# addons/) and odoo/design-themes (theme_*), all merged into odoo/addons.
+# The exact commits are recorded in /etc/odoo/odoo-commit.
+#
+# CVE-2026-130028 (SQL injection in read_group) has no public commit: apply the
+# official advisory patch. --fuzz=0 makes the build fail if it stops applying
+# (e.g. Odoo publishes the fix or changes that code), instead of silently
+# shipping an unpatched image.
+ARG ODOO_REF=16.0
+COPY ./patches /tmp/odoo-patches
+RUN set -e; \
+    fetch() { \
+        local repo=$1 dir=$2 sha; \
+        sha="$(curl -fsSL --retry 8 --retry-delay 10 --retry-all-errors \
+            -H 'Accept: application/vnd.github.sha' \
+            "https://api.github.com/repos/${repo}/commits/${ODOO_REF}")"; \
+        [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid commit sha for ${repo}: $sha"; exit 1; }; \
+        curl -fSL --retry 8 --retry-delay 10 --retry-all-errors -C - \
+            -o "${dir}.tar.gz" "https://codeload.github.com/${repo}/tar.gz/${sha}"; \
+        mkdir "$dir"; \
+        tar -xzf "${dir}.tar.gz" -C "$dir" --strip-components=1; \
+        echo "${repo} ${sha}" >> /etc/odoo/odoo-commit; \
+    }; \
+    rm -f /etc/odoo/odoo-commit; \
+    fetch odoo/odoo /tmp/odoo-src; \
+    fetch odoo/design-themes /tmp/odoo-themes; \
+    dst=/usr/lib/python3/dist-packages/odoo; \
+    rm -rf "$dst"; \
+    cp -a /tmp/odoo-src/odoo "$dst"; \
+    cp -a /tmp/odoo-src/addons/. "$dst/addons/"; \
+    find /tmp/odoo-themes -mindepth 1 -maxdepth 1 -type d \
+        -exec test -f '{}/__manifest__.py' ';' -exec cp -a '{}' "$dst/addons/" ';'; \
+    patch -d /usr/lib/python3/dist-packages -p1 --forward --fuzz=0 \
+        < /tmp/odoo-patches/CVE-2026-130028.patch; \
+    grep -q 'parse_read_group_spec(gb)' "$dst/models.py"; \
+    rm -rf /tmp/odoo-src* /tmp/odoo-themes* /tmp/odoo-patches
 
 # bullseye ships libxml2 2.9.10. libxml2 2.10.0+ bumps the ABI soname
 # (libxml2.so.2 -> libxml2.so.16), so the Debian package can't simply be
