@@ -129,6 +129,28 @@ RUN pip3 install -r /req/requirements.txt
 RUN pip3 install -r /req/adhoc-aeroo_reports.txt
 RUN rm -r /req
 
+# CVE-2026-130029 mitigation: lxml must run with libxml2 >= 2.10.0, but bullseye
+# ships libxml2 2.9.10 (python3-lxml 4.6.3). Replace the Debian lxml/libxslt/
+# libxml2 with pip wheels that bundle their own libxml2/libxslt, removing the
+# vulnerable 2.9.10 from the image. Nothing else in the image links libxml2.
+# dpkg --remove --force-depends avoids apt cascading the removal into odoo
+# (which depends on python3-lxml). Since lxml 5.2, lxml.html.clean (used by
+# odoo/tools/mail.py) lives in lxml_html_clean. Odoo 14 reads clean.defs, which
+# the old lxml.html.clean exposed (it imported lxml.html.defs) but the new shim
+# does not: re-export it there instead of patching Odoo, so addons that use
+# clean.defs keep working too. Kept last so no later pip install can downgrade
+# lxml.
+RUN dpkg --remove --force-depends python3-lxml libxslt1.1 libxml2 \
+    && pip3 install --no-cache-dir "lxml==6.1.3" "lxml_html_clean==0.4.7" \
+    && mkdir -p /tmp/lxml-pip/DEBIAN && printf 'Package: python3-lxml\nVersion: 99:6.1.3+pip\nArchitecture: all\nMaintainer: jeo\nDescription: lxml from pip (libxml2 >= 2.10), keeps dpkg consistent\n' \
+        > /tmp/lxml-pip/DEBIAN/control && dpkg-deb --build /tmp/lxml-pip /tmp/lxml-pip.deb \
+    && dpkg -i /tmp/lxml-pip.deb && rm -rf /tmp/lxml-pip /tmp/lxml-pip.deb \
+    && apt-mark hold python3-lxml && apt-get check \
+    && echo 'from lxml.html import defs  # noqa: F401 - Odoo 14 uses clean.defs' \
+        >> "$(python3 -c 'import lxml.html.clean as c; print(c.__file__)')" \
+    && python3 -c "from lxml import etree; assert etree.LIBXML_VERSION >= (2, 10, 0), etree.LIBXML_VERSION" \
+    && python3 -c "import odoo.tools.mail"
+
 USER odoo
 
 ENTRYPOINT ["/entrypoint.sh"]
