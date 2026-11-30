@@ -117,7 +117,7 @@ RUN curl -fsSL https://bootstrap.pypa.io/pip/3.9/get-pip.py -o get-pip.py \
 
 RUN apt-get -qq update && apt-get install -yqq --no-install-recommends \
     git \
-    python3-dev build-essential
+    python3-dev build-essential patch
 
 RUN pip3 install git+https://github.com/OCA/openupgradelib/@master
 
@@ -128,6 +128,16 @@ RUN pip3 install -r /req/adhoc-odoo-argentina-ce.txt
 RUN pip3 install -r /req/requirements.txt
 RUN pip3 install -r /req/adhoc-aeroo_reports.txt
 RUN rm -r /req
+
+# CVE-2026-130028 (SQL injection in read_group) has no public commit for 14.0:
+# apply the official advisory patch to the Odoo code installed by the .deb.
+# --fuzz=0 and the grep make the build fail if it stops applying, instead of
+# silently shipping an unpatched image.
+COPY ./patches /tmp/odoo-patches
+RUN patch -d /usr/lib/python3/dist-packages -p1 --forward --fuzz=0 \
+        < /tmp/odoo-patches/CVE-2026-130028.patch \
+    && grep -q 'parse_read_group_spec(gb)' /usr/lib/python3/dist-packages/odoo/models.py \
+    && rm -rf /tmp/odoo-patches
 
 # CVE-2026-130029 mitigation: lxml must run with libxml2 >= 2.10.0, but bullseye
 # ships libxml2 2.9.10 (python3-lxml 4.6.3). Replace the Debian lxml/libxslt/
