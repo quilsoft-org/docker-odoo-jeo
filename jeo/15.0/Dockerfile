@@ -30,21 +30,33 @@ RUN sed -i "s|http://archive.ubuntu.com|${APT_MIRROR}|g" /etc/apt/sources.list.d
         libpq-dev \
         libldap2-dev \
         libsasl2-dev \
-        libssl-dev && \
+        libssl-dev \
+        patch && \
     rm -rf /var/lib/apt/lists/*
 
 # Crear venv (Python 3.12 nativo de noble)
 RUN python3 -m venv ${VENV_PATH}
 ENV PATH="${VENV_PATH}/bin:${PATH}"
 
-# Actualizar pip
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel
+# Actualizar pip. Odoo 15 importa pkg_resources, que setuptools eliminó en la 82:
+# fijamos setuptools<82 (sin esto odoo-bin no arranca).
+RUN pip install --no-cache-dir --upgrade pip "setuptools<82" wheel
 
 # Clonar Odoo: seguimos la rama ${ODOO_VERSION} (HEAD móvil) para traer siempre
 # los últimos cambios. Eliminar .git para ahorrar ~200MB.
 RUN git clone --depth 1 --branch ${ODOO_VERSION} \
         https://www.github.com/odoo/odoo ${ODOO_HOME}/odoo-src && \
     rm -rf ${ODOO_HOME}/odoo-src/.git
+
+# CVE-2026-130028 (SQL injection in read_group) has no public commit for 15.0:
+# apply the official advisory patch. --fuzz=0 and the grep make the build fail
+# if it stops applying (e.g. Odoo publishes the fix or changes that code),
+# instead of silently shipping an unpatched image.
+COPY ./patches /tmp/odoo-patches
+RUN patch -d ${ODOO_HOME}/odoo-src -p1 --forward --fuzz=0 \
+        < /tmp/odoo-patches/CVE-2026-130028.patch \
+    && grep -q 'parse_read_group_spec(gb)' ${ODOO_HOME}/odoo-src/odoo/models.py \
+    && rm -rf /tmp/odoo-patches
 
 # Instalar requerimientos de Odoo Core (en 3.12 usa los pins Noble, frescos)
 RUN pip install --no-cache-dir -r ${ODOO_HOME}/odoo-src/requirements.txt
@@ -74,6 +86,9 @@ RUN pip install --no-cache-dir -r /req/requirements.txt && \
 
 # Instalar rtlcss y limpiar cache de npm
 RUN npm install -g rtlcss && npm cache clean --force
+
+# Fallar el build si algún requirement volvió a subir setuptools a >= 82
+RUN python -c "import pkg_resources"
 
 # ============================================================
 # STAGE 2: runtime — ubuntu:noble (Python 3.12)
